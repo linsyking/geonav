@@ -18,6 +18,8 @@ const LANE_RMS_OFF = 0.7;
 const LANE_CALIB_TAU_S = 30;
 const LANE_CALIB_MIN_S = 20;
 const REROUTE_MIN_GAP_S = 8; // never reroute more often than this; doubles while reroutes keep failing
+const A_LAT = 4.5; // m/s²: cars slow down to take a turn at most this hard (urban turns at low speed)
+const A_BRAKE = 4; // m/s²: firm braking; a car that cannot slow enough for a turn by braking is not taking it
 const ARRIVE_RADIUS_M = 60; // leaving the route this close to the destination = arriving (parking)
 
 export class NavEngine extends EventEmitter {
@@ -48,6 +50,8 @@ export class NavEngine extends EventEmitter {
     this.latOff = null;
     this.detected = null;
     this.arrived = false;
+    this.leaving = false; // not taking the route's turn, as far as the fixes tell
+    this.actual = null; // where the car is while off the route or leaving it
   }
 
   /** vehicle speed from the car (CAN bus, typically several Hz): more reliable than GPS speed */
@@ -114,7 +118,7 @@ export class NavEngine extends EventEmitter {
     p.reason = 'planning the route';
     this.startingPending = true;
     const moving = (speed ?? 0) > 1.5;
-    this.planner.plan({ fromDirected: { edge: st.edge, s: st.s }, heading: moving ? heading : null, to: p.to, router: p.router || 'valhalla', xs: p.xs || 1 })
+    this.planner.plan({ fromDirected: { edge: st.edge, s: st.s }, heading: moving ? heading : null, to: p.to, router: p.router || 'valhalla' })
       .then((rec) => {
         if (this.pending !== p) return; // cancelled meanwhile
         rec.json.destination = { name: p.name, detail: p.detail, ll: p.ll };
@@ -182,20 +186,31 @@ export class NavEngine extends EventEmitter {
     const nearJunction = sNow - R.d0 < 35 || R.d1 - sNow < 25;
     let headingOk = true;
     if (!inLot && !nearJunction && heading != null && (speed ?? 0) > 5 && pr.d > 8) headingOk = Math.abs(angleDiff(bearingOf(pr.t), heading)) < 70;
-    const far = pr.d > Math.max(inLot ? 40 : 22, 2.5 * acc);
-    if (far || !headingOk) this.offTime += dt;
+    // ...or it took another road out of a junction: off route at once. With 1 Hz fixes the distance
+    // test takes 2-3 fixes, while the route line carries the car round a turn it did not take.
+    const left = this.init && !this.rerouting ? this.leftAtJunction(q, heading, speed, acc, sNow, pr, inLot) : null;
+    const far = !!left || pr.d > Math.max(inLot ? 40 : 22, 2.5 * acc);
+    if (left) this.offTime = Math.max(this.offTime + dt, OFF_ROUTE_SECONDS + 0.01);
+    else if (far || !headingOk) this.offTime += dt;
     else this.offTime = Math.max(0, this.offTime - 2 * dt);
-    if (this.offTime > OFF_ROUTE_SECONDS && !this.rerouting && !this.arrived && t >= (this.retryAt || 0)) this.reroute(ll, heading, t);
+    if (this.offTime > OFF_ROUTE_SECONDS && !this.rerouting && !this.arrived && t >= (this.retryAt || 0)) this.reroute(ll, heading, t, { left, speed });
 
     // along-route filter (alpha filter on position, speed from GPS when available)
+    this.leaving = false;
     if (!this.init) {
       this.s = pr.s;
       this.v = speed ?? 0;
       this.init = true;
     } else if (!far) {
-      const pred = this.s + this.v * dt;
+      const adv = this.advance(this.s, this.v, dt);
+      const pred = adv.s;
+      // too fast for the route's next turn and already beside it: the car is going straight on
+      this.leaving = adv.capped && this.v > 7 && pr.d > Math.max(4, acc);
       this.s = Math.max(this.s - 0.5, Math.min(line.length, pred + 0.25 * (pr.s - pred)));
-      if (speed != null) this.v += 0.15 * (speed - this.v);
+      // never far ahead of the fix: when the car stops following the route, its projection stalls
+      this.s = Math.max(Math.min(this.s, pr.s + Math.max(12, 2 * acc, this.v)), 0);
+      // GPS / car speed is Doppler-accurate: follow it within about a second (fixes may come at 1 Hz)
+      if (speed != null) this.v += (1 - Math.exp(-dt / 0.4)) * (speed - this.v);
       else if (dt > 0) this.v = Math.max(0, this.v + 0.02 * ((pr.s - pred) / dt));
     } else if (speed != null) {
       this.v = speed;
@@ -235,6 +250,11 @@ export class NavEngine extends EventEmitter {
     this.detectedOnLeg = st.leg;
     this.lastBase = base;
     this.offDist = Math.round(pr.d);
+    // off the route: where the car really is, for the display (the route line is the wrong road)
+    if (this.offTime > 0.5) this.leaving = false;
+    this.actual = this.offTime > 0.5 || this.leaving ? this.actualPosition(ll, q, heading, left, speed) : null;
+    this.lastQ = q;
+    this.lastHeading = heading;
     const remaining = Math.max(0, line.length - this.s);
     if ((remaining < 15 && this.v < 3) || remaining < 3) this.arrived = true; // stopped at, or driving past, the destination
     // destinations are usually parking lots / driveways off the road network
@@ -244,7 +264,7 @@ export class NavEngine extends EventEmitter {
     return this.publish(this.routeState(this.s, base));
   }
 
-  routeState(s, base, predicted = false) {
+  routeState(s, base, predicted = false, { speed = this.v, leaving = this.leaving, actual = this.actual } = {}) {
     const { geom, nav } = this.route;
     const line = geom.line;
     const st = nav.state(s);
@@ -252,10 +272,11 @@ export class NavEngine extends EventEmitter {
     return {
       ...base,
       mode: 'route', routeId: this.route.id, predicted,
-      matched: toLL(line.at(s).p), heading: bearingOf(line.direction(s - 3, s + 12)), speed: this.v,
+      matched: toLL(line.at(s).p), heading: bearingOf(line.direction(s - 3, s + 12)), speed,
       s, total: line.length, remaining,
       eta: this.route.time * (remaining / Math.max(1, line.length)),
-      offRoute: this.offTime > 0.5, offDist: this.offDist, offGraph: !!this.offGraph && this.offTime > 0.5, rerouting: !!this.rerouting, arrived: this.arrived,
+      // off the route, or (leaving) not taking its turn as far as the fixes tell: actual is where the car is
+      offRoute: this.offTime > 0.5, offDist: this.offDist, leaving: !!leaving, actual: this.offTime > 0.5 || leaving ? actual : null, offGraph: !!this.offGraph && this.offTime > 0.5, rerouting: !!this.rerouting, arrived: this.arrived,
       maneuverIndex: st.maneuverIndex, distTo: st.distTo, leg: st.leg, nextControl: st.nextControl,
       lanePositioning: { ok: !!this.laneOk, rms: this.laneRms == null ? null : Math.round(this.laneRms * 100) / 100 },
       // a lane measured on one road says nothing about the next one
@@ -271,8 +292,128 @@ export class NavEngine extends EventEmitter {
     if (!this.route || !this.init || this.lastRecv == null || this.arrived || this.rerouting || this.offTime > 0.5) return null;
     const age = (now - this.lastRecv) / 1000;
     if (age <= 0.02 || age > PREDICT_MAX_AGE_S || this.v < 0.3) return null;
-    const s = Math.min(this.route.geom.line.length, this.s + this.v * age);
-    return this.publish(this.routeState(s, this.lastBase, true));
+    const { s, v, capped } = this.advance(this.s, this.v, age);
+    if ((this.leaving || (capped && this.v > 7)) && this.lastQ) {
+      // too fast for the route's turn: dead-reckon straight on from the last fix until the next one decides
+      const brg = this.lastHeading ?? bearingOf(this.route.geom.line.direction(this.s - 12, this.s));
+      const rad = (brg * Math.PI) / 180;
+      const d = this.v * age;
+      const ll = toLL([this.lastQ[0] + Math.sin(rad) * d, this.lastQ[1] + Math.cos(rad) * d]);
+      const near = this.nearRouteEdges();
+      const hit = this.g.snapDirected(ll, brg, 20, { skip: (e) => near.has(e) || this.g.edges[e].hw === 'service' });
+      const ed = hit && this.g.edges[hit.edge];
+      const actual = ed ? { matched: toLL(ed.line.at(hit.s).p), heading: bearingOf(ed.line.at(hit.s).t) } : { matched: ll, heading: brg };
+      return this.publish(this.routeState(s, this.lastBase, true, { speed: this.v, leaving: true, actual }));
+    }
+    return this.publish(this.routeState(s, this.lastBase, true, { speed: v }));
+  }
+
+  /**
+   * Did the car leave the route at a junction? Checks the junction ahead and the one just passed:
+   * the fix must be on another road out of it, clearly past the junction, and much nearer that
+   * road's lanes than the route's. A GPS heading along that road (and away from the route's)
+   * lets this decide on the first such fix. In parking lots (inLot) only a real road counts: people
+   * take any aisle. Returns { ed, p } for the road taken, or null.
+   */
+  leftAtJunction(q, heading, speed, acc, sNow, pr, inLot = false) {
+    const { rt, geom, nav } = this.route;
+    const R = geom.legRanges;
+    const i = nav.legAt(sNow);
+    // how far the fix is from an edge's lanes: sideways beyond them, and before / past its ends
+    const laneDist = (ed, p) => {
+      const [l, r] = this.g.laneBounds(ed.id);
+      const side = p.off < l ? l - p.off : p.off > r ? p.off - r : 0;
+      return Math.hypot(side, Math.sqrt(Math.max(0, p.d * p.d - p.off * p.off)));
+    };
+    const useHeading = heading != null && (speed ?? 0) > 4;
+    for (const k of [i, i - 1]) {
+      if (k < 0 || k + 1 >= rt.legs.length) continue;
+      const along = sNow - R[k].d1;
+      if (along < -25 || along > 90) continue;
+      const eIn = this.g.edges[rt.legs[k].e];
+      const eNext = this.g.edges[rt.legs[k + 1].e];
+      if (eNext.f !== eIn.t) continue;
+      const pn = eNext.line.projectRange(q, 0, Math.min(eNext.line.length, 120));
+      const dRoute = Math.min(pr.d, laneDist(eNext, pn));
+      let best = null;
+      for (const eo of this.g.out[eIn.t]) {
+        const ed = this.g.edges[eo];
+        if (eo === eNext.id || ed.s === eIn.s || (inLot && ed.hw === 'service')) continue; // the route's road, the way back
+        const p = ed.line.projectRange(q, 0, Math.min(ed.line.length, 120));
+        if (p.s < 8) continue; // not clearly past the junction yet
+        const d = laneDist(ed, p);
+        if (!best || d < best.d) best = { ed, p, d };
+      }
+      if (!best) continue;
+      // on that road's lanes, or near them (car GPS can be off by more than it reports) with a
+      // heading that leaves no doubt
+      const close = best.d <= Math.max(4, acc);
+      const hAlt = useHeading ? Math.abs(angleDiff(bearingOf(best.p.t), heading)) : 180;
+      const hNext = useHeading ? Math.abs(angleDiff(eNext.startBrg, heading)) : 0;
+      const strong = close ? hAlt < 40 && hNext > 50 : hAlt < 25 && hNext > 60;
+      if (!close && !(strong && best.d <= Math.max(8, 2.5 * acc))) continue;
+      const sep = dRoute - best.d;
+      // (at a crossing the roads' lanes are only metres apart 10 m past it: there the heading decides)
+      if (strong ? sep >= Math.max(2, 0.5 * acc) : sep >= Math.max(12, 2.5 * acc) && best.p.s >= 15) return best;
+    }
+    return null;
+  }
+
+  /** the route's edges around the car: a car leaving the route is on some other road */
+  nearRouteEdges() {
+    const legs = this.route.rt.legs;
+    const i = this.route.nav.legAt(this.s);
+    const set = new Set();
+    for (let k = Math.max(0, i - 2); k <= Math.min(legs.length - 1, i + 3); k++) set.add(legs[k].e);
+    return set;
+  }
+
+  /** where the car is when it is off the route: on the road it took, else the nearest other road */
+  actualPosition(ll, q, heading, left, speed = null) {
+    if (left) return { matched: toLL(left.p.p), heading: bearingOf(left.p.t), road: roadName(left.ed) };
+    const near = this.nearRouteEdges();
+    // (at speed, not a parking aisle that happens to be nearer than the street: GPS is off by metres)
+    const fast = (speed ?? 0) > 6;
+    const hit = (fast && this.g.snapDirected(ll, heading, 30, { skip: (e) => near.has(e) || this.g.edges[e].hw === 'service' }))
+      || this.g.snapDirected(ll, heading, 30, { skip: (e) => near.has(e) }) || this.g.snapDirected(ll, heading, 30);
+    if (!hit) return { matched: ll, heading };
+    const ed = this.g.edges[hit.edge];
+    return { matched: toLL(ed.line.at(hit.s).p), heading: bearingOf(ed.line.at(hit.s).t), road: roadName(ed) };
+  }
+
+  /**
+   * Where the car is along the route dt seconds after s at speed v: through the turns at junctions
+   * no faster than a car takes them. A car still at full speed where the route turns is not taking
+   * the turn, so the drawn car waits at the corner for the next fix instead of racing round it.
+   * Returns { s, v, capped } (v: the speed at the new position; capped: the car cannot brake enough
+   * to take a turn ahead).
+   */
+  advance(s, v, dt) {
+    const { geom, nav } = this.route;
+    const line = geom.line;
+    const R = geom.legRanges;
+    let t = 0;
+    let u = v;
+    let capped = false;
+    const s0 = s;
+    while (t < dt - 1e-6 && s < line.length && v > 0.05) {
+      u = v;
+      const k = nav.legAt(s);
+      // junction connectors (and a few metres either side): where the route turns between roads
+      const inTurn = (k + 1 < R.length && s > R[k].d1 - 6) || (k > 0 && s < R[k].d0 + 6);
+      if (inTurn) {
+        // (over ±8 m: the line has small kinks where a junction's curve meets the roads)
+        const turn = Math.abs(angleDiff(bearingOf(line.direction(s - 8, s)), bearingOf(line.direction(s, s + 8))));
+        const curv = (turn * Math.PI) / 180 / 8;
+        if (curv > 1e-3) u = Math.max(2, Math.min(v, Math.sqrt(A_LAT / curv)));
+        // even braking hard from here, the car would reach the turn far too fast to take it
+        if (u * 1.6 < Math.sqrt(Math.max(0, v * v - 2 * A_BRAKE * (s - s0)))) capped = true;
+      }
+      const ds = Math.min(1, (dt - t) * u);
+      s += ds;
+      t += ds / u;
+    }
+    return { s: Math.min(s, line.length), v: u, capped };
   }
 
   /** no route: show the road (and its lanes) the car is on */
@@ -287,8 +428,16 @@ export class NavEngine extends EventEmitter {
     };
   }
 
-  async reroute(ll, heading, t = Date.now()) {
-    const start = this.g.snapDirected(ll, heading, 40, { routable: true });
+  /** left: the road the car took out of a junction (leftAtJunction), speed: m/s */
+  async reroute(ll, heading, t = Date.now(), { left = null, speed = null } = {}) {
+    // from the road the car took; else the nearest road that is not the route it left (and, at
+    // speed, not a parking aisle that GPS error puts nearer than the street)
+    const near = this.route ? this.nearRouteEdges() : new Set();
+    const service = (e) => this.g.edges[e].hw === 'service';
+    const start = (left && this.g.isRoutableEdge(left.ed.id) ? { edge: left.ed.id, s: left.p.s } : null)
+      || ((speed ?? 0) > 6 && this.g.snapDirected(ll, heading, 40, { routable: true, skip: (e) => near.has(e) || service(e) }))
+      || this.g.snapDirected(ll, heading, 40, { routable: true, skip: (e) => near.has(e) })
+      || this.g.snapDirected(ll, heading, 40, { routable: true });
     if (!start) {
       // e.g. a parking lot or campus road that is not in the lane graph: wait until we are back on it
       this.offGraph = true;
@@ -304,7 +453,7 @@ export class NavEngine extends EventEmitter {
     this.lastRerouteT = t;
     try {
       const router = this.route.router === 'builtin' ? 'builtin' : 'valhalla';
-      const rec = await this.planner.plan({ fromDirected: { edge: start.edge, s: start.s }, heading, to: this.route.to, router, xs: this.route.xs || 1 });
+      const rec = await this.planner.plan({ fromDirected: { edge: start.edge, s: start.s }, heading, to: this.route.to, router });
       if (this.route.json.destination) rec.json.destination = this.route.json.destination;
       const gap = this.rerouteGap;
       const lastT = this.lastRerouteT;

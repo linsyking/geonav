@@ -16,13 +16,33 @@ const ZOOM_TAU = 1.5; // s
 const MAX_COAST = 2.5; // s: dead reckon at most this long without a new state
 const exp1 = (dt, tau) => 1 - Math.exp(-dt / tau);
 
+/**
+ * Guidance states carry s on the route's true-scale line; a display that draws lanes wider has its
+ * own line, and the route's smap pairs (true s, own s) at every leg's ends.
+ */
+export function mapS(smap, s) {
+  if (!smap || smap.length < 4) return s;
+  const n = smap.length / 2;
+  if (s <= smap[0]) return smap[1] + (s - smap[0]);
+  for (let i = 1; i < n; i++) {
+    const c1 = smap[2 * i];
+    if (s > c1) continue;
+    const c0 = smap[2 * i - 2];
+    const v0 = smap[2 * i - 1];
+    const v1 = smap[2 * i + 1];
+    return c1 - c0 > 1e-6 ? v0 + ((v1 - v0) * (s - c0)) / (c1 - c0) : v1;
+  }
+  return smap[2 * n - 1] + (s - smap[2 * n - 2]);
+}
+
 export class LiveView {
-  /** opts.laneZoom: zoom to lane level near maneuvers (car app); opts.jview: enlarged junction view */
-  constructor(map, ui, { laneZoom = false, jview = null } = {}) {
+  /** opts.laneZoom: zoom to lane level near maneuvers (car app); opts.focus(ll): the drawn car position, now and then */
+  constructor(map, ui, { laneZoom = false, focus = null } = {}) {
     this.map = map;
     this.ui = ui;
     this.laneZoom = laneZoom;
-    this.jview = jview;
+    this.focus = focus;
+    this.focusAt = 0;
     this.route = null;
     this.state = null;
     this.trail = [];
@@ -70,12 +90,14 @@ export class LiveView {
   onNav(st) {
     this.state = st;
     const now = performance.now();
-    const onRoute = st.mode === 'route' && this.route && st.routeId === this.route.json.id;
+    // off the route (driving another way, rerouting): show the car on the road it is really on
+    const onRoute = st.mode === 'route' && this.route && st.routeId === this.route.json.id && !st.offRoute;
+    const actual = st.mode === 'route' && st.offRoute && st.actual ? st.actual : null;
     this.anchor = {
       t: now, onRoute,
-      s: onRoute ? st.s : null,
-      xy: toXY(st.matched),
-      heading: st.heading || 0,
+      s: onRoute ? mapS(this.route.json.smap, st.s) : null,
+      xy: toXY(actual ? actual.matched : st.matched),
+      heading: (actual ? actual.heading : st.heading) || 0,
       v: Math.max(0, st.speed ?? st.gpsSpeed ?? 0),
     };
     if (!st.predicted) {
@@ -123,7 +145,6 @@ export class LiveView {
       const ahead = Math.max(10, Math.min(30, a.v * 1.3));
       camTarget = bearingOf(line.direction(s, s + ahead));
       this.local = this.updateRouteUI(s, ts);
-      if (this.jview) this.jview.update(s, toLL(pos), carBrg);
     } else {
       const rad = (a.heading * Math.PI) / 180;
       const target = [a.xy[0] + Math.sin(rad) * a.v * coast, a.xy[1] + Math.cos(rad) * a.v * coast];
@@ -136,9 +157,12 @@ export class LiveView {
       carBrg = a.heading;
       camTarget = a.heading;
       this.local = null;
-      if (this.jview) this.jview.hide();
     }
     const ll = toLL(pos);
+    if (this.focus && ts - this.focusAt > 500) {
+      this.focusAt = ts;
+      this.focus(ll);
+    }
     this.car.getElement().hidden = false;
     this.car.setLngLat(ll).setRotation(carBrg);
     if (this.follow) {
@@ -172,7 +196,7 @@ export class LiveView {
       now: { ...local.now, detected: live && live.now ? live.now.detected : null },
     });
     local.maneuver = maneuver;
-    if (ts - this.lastDone > 100) {
+    if (ts - this.lastDone > 500) { // (re-sends the whole travelled line to the map's worker)
       this.lastDone = ts;
       const line = this.route.line;
       const i = line.segIndex(s);

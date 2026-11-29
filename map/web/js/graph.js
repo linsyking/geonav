@@ -256,15 +256,16 @@ export class Graph {
   /**
    * Directed-edge snap for a moving vehicle: nearest edge whose travel direction agrees with the
    * heading. Returns { edge, s, d } (s = arc length along the edge in travel direction) or null.
+   * skip(edge): edges to leave out.
    */
-  snapDirected(ll, heading, maxDist = 40, { routable = false } = {}) {
+  snapDirected(ll, heading, maxDist = 40, { routable = false, skip = null } = {}) {
     const q = toXY(ll);
     let best = null;
     for (const si of this.segmentsNear(q, maxDist)) {
       const pr = this.segments[si].line.project(q);
       if (pr.d > maxDist) continue;
       for (const e of this.segEdges[si]) {
-        if (routable && !this.isRoutableEdge(e)) continue;
+        if ((routable && !this.isRoutableEdge(e)) || (skip && skip(e))) continue;
         const ed = this.edges[e];
         const s = ed.d === 1 ? pr.s : ed.line.length - pr.s;
         let score = pr.d;

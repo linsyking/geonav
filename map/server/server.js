@@ -50,6 +50,8 @@ if (process.env.CARPLAY_EVENTS !== 'off') {
   bridge = new CarplayBridge(engine, { host: h, port: +p || 5290, log }).start();
 }
 
+// pages reload themselves when they reconnect to a newer server (e.g. the car's window after an update)
+const VERSION = Date.now().toString(36);
 const displays = new Set();
 const cars = new Set();
 const send = (ws, msg) => ws.readyState === 1 && ws.send(typeof msg === 'string' ? msg : JSON.stringify(msg));
@@ -60,9 +62,9 @@ const broadcast = (set, msg) => {
 
 engine.on('state', (st) => broadcast(displays, { type: 'nav', ...st }));
 engine.on('route', (rec, reason) => {
-  const msg = { type: 'route', reason, route: rec ? rec.json : null };
-  broadcast(displays, msg);
-  broadcast(cars, msg);
+  // each display gets the route drawn at its own lane scale
+  for (const ws of displays) send(ws, { type: 'route', reason, route: rec ? planner.view(rec, ws.xs) : null });
+  broadcast(cars, { type: 'route', reason, route: rec ? rec.json : null });
   if (rec) log(`route #${rec.id} (${reason}) via ${rec.router}${rec.json.destination ? ` to "${rec.json.destination.name}"` : ''}: ${(rec.rt.length / 1000).toFixed(2)} km, ${rec.rt.legs.length} edges, ${rec.ms} ms${rec.note ? ' — ' + rec.note : ''}`);
 });
 engine.on('rerouting', () => broadcast(displays, { type: 'rerouting' }));
@@ -70,6 +72,43 @@ engine.on('pending', (info) => broadcast(displays, { type: 'pending', pending: i
 if (bridge) {
   bridge.on('status', (st) => broadcast(displays, { type: 'car', ...st }));
   setInterval(() => broadcast(displays, { type: 'car', ...bridge.status() }), 2000);
+}
+
+// The destination survives a server restart (an update, a crash): saved here and resumed at start-up,
+// so the car keeps its guidance. Only destinations picked by name (the car app, search) are kept.
+const DEST_FILE = path.resolve(ROOT, process.env.DEST_FILE || 'data/state/destination.json');
+const DEST_MAX_AGE_MS = 3 * 3600 * 1000;
+function saveDestination(d) {
+  try {
+    if (!d || !d.name) return fs.rmSync(DEST_FILE, { force: true });
+    fs.mkdirSync(path.dirname(DEST_FILE), { recursive: true });
+    fs.writeFileSync(DEST_FILE, JSON.stringify({ ...d, savedAt: Date.now() }));
+  } catch (err) {
+    log('could not save the destination:', err.message);
+  }
+}
+let arrivedAt = null;
+engine.on('route', (rec) => {
+  arrivedAt = null;
+  const d = rec && rec.json.destination;
+  saveDestination(d ? { ll: d.ll, name: d.name, detail: d.detail || '', router: rec.router === 'builtin' ? 'builtin' : 'valhalla' } : null);
+});
+engine.on('pending', (info) => info && saveDestination({ ll: info.ll, name: info.name, detail: info.detail, router: engine.pending?.router || 'valhalla' }));
+engine.on('state', (st) => {
+  if (st.arrived && engine.route && arrivedAt !== engine.route.id) {
+    arrivedAt = engine.route.id;
+    saveDestination(null); // there: nothing to resume
+  }
+});
+try {
+  const d = JSON.parse(fs.readFileSync(DEST_FILE, 'utf8'));
+  const to = Date.now() - d.savedAt < DEST_MAX_AGE_MS && Array.isArray(d.ll) ? g.snap(d.ll, 400, { routable: true }) || g.snap(d.ll) : null;
+  if (to) {
+    engine.setPending({ to, ll: d.ll, name: d.name, detail: d.detail, router: d.router }, 'resuming after a restart');
+    log(`resuming the destination "${d.name}" (saved ${Math.round((Date.now() - d.savedAt) / 60000)} min ago)`);
+  } else saveDestination(null);
+} catch {
+  // nothing saved
 }
 
 /** lane drawing scale requested by a display (1 = true width; the car app uses ~1.8) */
@@ -113,9 +152,15 @@ function reply(req, res, status, body, type = 'application/json') {
   res.end(buf);
 }
 
+/** lane tiles and coverage: cached by the browser until the server restarts (new code or data) */
 function replyGzip(req, res, gz) {
+  const etag = `"${VERSION}"`;
+  if (req.headers['if-none-match'] === etag) {
+    res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' });
+    return res.end();
+  }
   if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'Cache-Control': 'max-age=3600' });
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'Cache-Control': 'no-cache', ETag: etag });
     res.end(gz);
   } else reply(req, res, 200, zlib.gunzipSync(gz));
 }
@@ -167,23 +212,23 @@ async function api(req, res, url) {
       const start = fix && engine.onRoadSnap(fix.ll, fix.heading, fix.speed, fix.accuracy);
       if (!start) {
         const reason = fix ? 'not on a road yet' : 'no GPS fix yet';
-        engine.setPending({ to: toSnap, ll: body.to, name: destName, detail: body.detail || '', router, xs }, reason);
+        engine.setPending({ to: toSnap, ll: body.to, name: destName, detail: body.detail || '', router }, reason);
         log(`destination "${destName || body.to}" pending: ${reason}${fix ? ` (car at ${fix.ll.map((v) => v.toFixed(5))}, ±${fix.accuracy ?? '?'} m)` : ''}`);
         return reply(req, res, 202, { pending: true, reason, destination: engine.pendingInfo() });
       }
       const moving = (fix.speed ?? 0) > 1.5 ? fix.heading : null;
       try {
-        rec = await planner.plan({ fromDirected: { edge: start.edge, s: start.s }, heading: moving, to: toSnap, router, xs });
+        rec = await planner.plan({ fromDirected: { edge: start.edge, s: start.s }, heading: moving, to: toSnap, router });
       } catch (err) {
         log(`route from car ${fix.ll.map((v) => v.toFixed(5))} to "${destName || body.to}" ${body.to} failed: ${err.message}`);
         throw err;
       }
     } else {
-      rec = await planner.plan({ from: body.from, to: body.to, router, xs });
+      rec = await planner.plan({ from: body.from, to: body.to, router });
     }
     if (destName) rec.json.destination = { name: destName, detail: body.detail || '', ll: body.to };
     engine.setRoute(rec, 'new');
-    return reply(req, res, 200, rec.json);
+    return reply(req, res, 200, planner.view(rec, xs));
   }
   if (p === '/api/route' && req.method === 'DELETE') {
     stopSim();
@@ -250,13 +295,15 @@ const server = http.createServer(async (req, res) => {
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 server.on('upgrade', (req, socket, head) => {
-  const { pathname } = new URL(req.url, 'http://x');
+  const { pathname, searchParams } = new URL(req.url, 'http://x');
   if (pathname !== '/ws/car' && pathname !== '/ws/display') return socket.destroy();
   wss.handleUpgrade(req, socket, head, (ws) => {
     const role = pathname === '/ws/car' ? 'car' : 'display';
+    ws.xs = laneScale(searchParams.get('xs')); // the display's lane scale (see /api/lanes)
     (role === 'car' ? cars : displays).add(ws);
     log(`${role} connected (${cars.size} car, ${displays.size} display)`);
-    send(ws, { type: 'hello', role, route: engine.route ? engine.route.json : null, pending: engine.pendingInfo(), sim: !!sim, last: engine.last || null });
+    const route = engine.route ? (role === 'car' ? engine.route.json : planner.view(engine.route, ws.xs)) : null;
+    send(ws, { type: 'hello', role, version: VERSION, route, pending: engine.pendingInfo(), sim: !!sim, last: engine.last || null });
     ws.on('message', (raw) => {
       if (role !== 'car') return;
       let msg;

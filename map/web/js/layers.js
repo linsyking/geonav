@@ -176,7 +176,7 @@ export function addRoadLayers(map, data, beforeId, { xs = 1 } = {}) {
     id: 'controls', type: 'symbol', source: 'lane-controls', minzoom: 16.8,
     layout: {
       'icon-image': ['get', 'icon'], 'icon-anchor': 'bottom',
-      'icon-size': ['interpolate', ['linear'], ['zoom'], 16.8, 0.42, 18, 0.62, 20, 0.95],
+      'icon-size': ['interpolate', ['linear'], ['zoom'], 16.8, 0.38, 18, 0.5, 20, 0.72],
       'icon-rotation-alignment': 'viewport', 'icon-pitch-alignment': 'viewport',
       'icon-allow-overlap': true, 'icon-ignore-placement': true,
     },
@@ -216,12 +216,12 @@ export function addRouteLayers(map, beforeId, { carpet = false, xs = 1 } = {}) {
   const k18 = 1 / metersPerPixel(18);
   const k22 = 1 / metersPerPixel(22);
   const w = (m, lo) => ['interpolate', ['exponential', 2], ['zoom'], 12, lo, 16, lo * 1.6, 18, Math.max(lo * 2, m * k18), 22, m * k22];
-  const lane = 3.0 * xs; // the carpet is a little narrower than the drawn lane
+  const lane = 2.5 * xs; // the carpet sits inside the drawn lane (~3 m x xs), with a dark edge
   map.addLayer({
     id: 'route-casing', type: 'line', source: 'route',
     layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: carpet
-      ? { 'line-color': '#cfe3ff', 'line-width': w(lane + 0.8, 8), 'line-opacity': 0.9 }
+      ? { 'line-color': '#0b4fb3', 'line-width': w(lane + 0.5, 8), 'line-opacity': 0.95 }
       : { 'line-color': '#ffffff', 'line-width': w(2.5, 6), 'line-opacity': 0.95 },
   }, beforeId);
   map.addLayer({

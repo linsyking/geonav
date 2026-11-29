@@ -7,7 +7,6 @@ import { addRoadLayers, addRouteLayers, setRoute, setRouteDone } from './layers.
 import { LaneTileLoader } from './tiles.js';
 import { LiveView } from './live.js';
 import { UI, fmtDist, fmtTime } from './ui.js';
-import { JunctionView } from './jview.js';
 
 const params = new URLSearchParams(location.search);
 // lane scale: lanes drawn wider than real so the lane to take is obvious at a glance (Gaode-style)
@@ -65,6 +64,7 @@ async function api(path, opts = {}) {
 const map = new maplibregl.Map({
   container: 'map', style: STYLE, center: [-97.7431, 30.2672], zoom: 14,
   maxPitch: 70, attributionControl: { compact: true, customAttribution: '© OpenStreetMap, City of Austin' },
+  fadeDuration: 0, // signs and arrows appear at once, not fading in each time their tiles update
   canvasContextAttributes: { preserveDrawingBuffer: params.has('shot') },
 });
 window.app.map = map;
@@ -84,7 +84,6 @@ function routeView(json) {
 function showRoute(json, { preview = false } = {}) {
   S.route = routeView(json);
   S.live.setRoute(S.route);
-  if (S.jview) S.jview.setRoute(S.route);
   setRoute(map, json.ll);
   setRouteDone(map, null);
   $('b-search').hidden = true;
@@ -131,7 +130,6 @@ function clearRoute() {
   S.route = null;
   S.preview = false;
   S.live.setRoute(null);
-  if (S.jview) S.jview.setRoute(null);
   setRoute(map, null);
   setRouteDone(map, null);
   ui.clearRoute();
@@ -247,10 +245,13 @@ function carChip(st) {
 }
 
 function connect() {
-  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/display`);
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/display?xs=${XS}`);
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.type === 'hello') {
+      // a newer server (updated code): load the new page, the car's window has no reload button
+      if (S.version && msg.version && msg.version !== S.version) return location.reload();
+      S.version = msg.version;
       if (msg.route) showRoute(msg.route);
       else if (msg.pending) showPending(msg.pending);
       if (msg.last) S.live.onNav(msg.last);
@@ -331,9 +332,10 @@ map.on('load', async () => {
   const empty = { type: 'FeatureCollection', features: [] };
   addRoadLayers(map, { asphalt: empty, solid: empty, dashed: empty, arrows: empty, controls: empty, ctlnodes: empty }, firstSymbol, { xs: XS });
   addRouteLayers(map, firstSymbol, { carpet: true, xs: XS });
-  S.tiles = new LaneTileLoader(map, { xs: XS });
-  S.jview = new JunctionView($('jview'), { style: STYLE, xs: XS });
-  S.live = new LiveView(map, ui, { laneZoom: true, jview: S.jview });
+  // the car's view reaches ~1 km ahead: the 3x3 tiles around it (each change re-sends them all)
+  S.tiles = new LaneTileLoader(map, { xs: XS, radius: 1, border: 0 });
+  // traffic controls only around the car: hundreds of far-off signs crowd the horizon at this pitch
+  S.live = new LiveView(map, ui, { laneZoom: true, focus: (ll) => S.tiles.setFocus(ll, 320) });
   if (!params.has('debug')) map.setLayoutProperty('gps-trail', 'visibility', 'none');
   S.live.follow = true;
   S.tiles.update();

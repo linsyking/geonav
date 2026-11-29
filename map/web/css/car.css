@@ -72,13 +72,3 @@ body.car .maplibregl-ctrl-attrib { font-size: 10px; }
 body.car .b-lanes .lane { padding: 7px 10px; }
 body.car .b-lanes .lanes { border-radius: 10px; }
 
-/* enlarged junction view (路口放大图) */
-#jview { position: absolute; z-index: 6; right: 10px; top: 58px; bottom: 80px; width: min(44%, 440px); border-radius: 16px;
-  overflow: hidden; background: #e9ecef; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); border: 3px solid #1f2933; }
-#jview[hidden] { display: none; }
-#jview .jv-map { position: absolute; inset: 0; }
-#jview .jv-title { position: absolute; left: 0; right: 0; top: 0; padding: 8px 12px 8px 30px; background: rgba(31, 41, 51, 0.92);
-  color: #fff; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#jview .jv-bar { position: absolute; left: 8px; top: 44px; bottom: 34px; width: 10px; border-radius: 5px; background: rgba(31, 41, 51, 0.35); overflow: hidden; }
-#jview .jv-bar i { position: absolute; left: 0; right: 0; bottom: 0; background: #2d7ff9; border-radius: 5px; transition: height 0.15s linear; }
-#jview .jv-dist { position: absolute; left: 0; bottom: 6px; padding: 2px 8px; font-size: 14px; font-weight: 700; color: #1f2933; }

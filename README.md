@@ -7,7 +7,7 @@ Android Auto phone. carplayd streams the car's location as events on TCP 127.0.0
 - **[`map/`](map/README.md): lane-level navigation for Austin.** A Google-Maps/Gaode-style web app
   with a recommended lane on every road. It runs on Valhalla routing, OpenStreetMap lanes, the City
   of Austin's lane-use arrows and its signal and sign inventories. It has an in-car view for the
-  head unit (large lanes, guide carpet, enlarged junction view), offline place search, and live
+  head unit (wide lanes, guide carpet, lane-level zoom at turns), offline place search, and live
   guidance from the car's 1 Hz GPS.
 - **`carplay_nmea.py`: the car's location for geoclue.** It converts carplayd's location events
   into NMEA on a systemd socket that geoclue reads, so any geoclue application (Pure Maps, CoMaps)

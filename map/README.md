@@ -56,6 +56,18 @@ server and Valhalla if they are not running.
   traffic controls, ETA and rerouting.
 - **Routes start at the car:** `POST /api/route {from: "car", to}` starts at the car's last fix,
   in its direction of travel.
+- **Wide lanes, Gaode-style.** The car app draws lanes 1.8× their real width (`/car?lanes=1.8`)
+  with a blue guide carpet inside the lane, and zooms to lane level near a turn. GPS is always
+  matched against true-scale geometry. Each screen gets the route at its own lane scale over
+  `/ws/display?xs=` with `smap`, which pairs route distances at every road's ends (stop line to stop
+  line), so a car at the real stop line is drawn at the drawn one.
+- **Light on the car's computer.** The car page loads only the 3×3 lane tiles around the car and
+  hands them to the map at most every 300 ms. Traffic controls are drawn within 320 m of the car.
+  Measured in the carplay session through the fake car: 60 distinct frames per second while
+  driving, with no dropped frames.
+- **Survives a server restart.** A named destination is saved (`data/state/destination.json`) and
+  resumed when the server starts again; the route restarts from where the car is. Car pages reload
+  themselves when they reconnect to a newer server.
 - **Never rejected because of where the car is.** If the car isn't on a road yet (inside a
   building or garage, parked between parking aisles, or no GPS fix), the server answers *202
   pending* and keeps the destination. The car app shows "Waiting for a road · 3.1 mi away".
@@ -187,6 +199,28 @@ Results on the October 2026 sessions (7 trips, about 9 km of driving in north an
 - **Alerts look ahead.** The traffic-control chip no longer reports the intersection just passed.
   Heading-based off-route detection is off near junctions, where GPS heading lags the curve.
 
+## Missed turns at 1 Hz
+
+With one fix a second, a car that goes straight where the route turns used to be drawn going round
+the turn for 2–3 s: fixes were matched to the nearest point of the route and the prediction followed
+the route line. The camera swung through 180°, and then the car jumped back. Now:
+
+- **Off route on the first clear fix.** At each junction the engine checks whether the fix is on
+  another road out of it: clearly past the junction, much nearer that road's lanes than the
+  route's, and with a GPS heading along it. GPS can be off by more than it reports (7 m with ±3 m
+  in the real logs), so a heading that leaves no doubt also accepts a fix a few metres from the lanes.
+- **No racing round corners.** Between fixes the car advances along the route at the car's
+  speed, but takes the turns at junctions no faster than 4.5 m/s² sideways. A car that cannot brake
+  enough for the turn is drawn going straight on (`leaving`) until the next fix decides. Speed
+  follows the car's speed within about a second. It used to lag by about 6 s at 1 Hz, so the car
+  was drawn running past stop lines.
+- **Drawn where it is.** While off the route, states carry `actual`, the car's position on the road
+  it is really on. The new route starts from that road, not from a parking aisle that GPS error
+  puts nearer.
+- `node tests/divergence_tests.js` covers this. A car that skips the left onto Airport Blvd is off
+  route 10–22 m past the junction and drawn at most 9 m from where it is (128 m before). Cars that
+  follow the route are never off route.
+
 ## HTTP API
 
 | Endpoint | |
@@ -266,6 +300,7 @@ node tests/run_tests.js     # lane-semantics unit checks + 300 random routes acr
 node tests/places_tests.js  # location search quality (addresses, landmarks, categories)
 node tests/carbridge_test.js  # carplayd event stream (interface v1) -> nav engine
 node tests/nav_tests.js     # Valhalla vs built-in; phone, RTK and detour drives through the nav engine
+node tests/divergence_tests.js # 1 Hz: off route on the first clear fix past a missed turn; never when following
 node tests/pending_tests.js # destinations picked off-road wait for the road; island destinations still route
                             # (part A replays a real carplayd log: CARPLAY_LOG=/path/to/events.csv)
 node tests/eval_routes.js   # rank candidate demo routes by lane-data coverage
@@ -276,7 +311,7 @@ Current results:
 - **Routing:** 294/300 random trips are routed, and 66% of turns have real lane arrows.
 - **Valhalla paths on the lane graph:** mapped lengths are within 0.2% of Valhalla's.
 - **Phone GPS:** the matched position is on average 2.2 m from the true one, with no false reroutes.
-- **RTK GPS:** the lane is detected correctly 99.3% of the time.
+- **RTK GPS:** the lane is detected correctly 99.7% of the time.
 - **Missed turn:** exactly 1 reroute, and the car still arrives.
 
 ## Known limitations

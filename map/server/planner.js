@@ -88,7 +88,7 @@ export class Planner {
     return VALHALLA_CLASS[this.g.edges[e].hw] || null;
   }
 
-  async plan({ from, to, fromDirected, heading = null, toHeading = null, router = 'valhalla', xs = 1 }) {
+  async plan({ from, to, fromDirected, heading = null, toHeading = null, router = 'valhalla' }) {
     const g = this.g;
     // prefer roads in the connected network: a destination snapped onto an island (behind a private
     // gate, a one-way stub) has no route
@@ -139,26 +139,51 @@ export class Planner {
       if (from2 && to2) rt = astar(g, from2.edge != null ? { edge: from2.edge, s: from2.s } : from2, to2);
     }
     if (!rt) throw Object.assign(new Error('No route found between these points'), { status: 404 });
-    return this.build(rt, { to: toSnap, router: used, note, time: vr ? vr.time : rt.time, valhalla: vr, t0, xs });
+    return this.build(rt, { to: toSnap, router: used, note, time: vr ? vr.time : rt.time, valhalla: vr, t0 });
   }
 
-  /** route record (lane plan + lane-level geometry + nav helper) for an already computed path */
-  build(rt, { to, router = 'builtin', note = null, time = rt.time, valhalla = null, t0 = performance.now(), xs = 1 }) {
+  /**
+   * route record (lane plan + lane-level geometry + nav helper) for an already computed path. The
+   * geometry is at true scale: GPS is matched against it. Displays that draw lanes wider than real
+   * get their own copy from view().
+   */
+  build(rt, { to, router = 'builtin', note = null, time = rt.time, valhalla = null, t0 = performance.now() }) {
     const plan = planRoute(this.g, rt);
-    const geom = buildRouteGeometry(this.g, rt, plan, { xs }); // drawn on lane tiles of the same scale
+    const geom = buildRouteGeometry(this.g, rt, plan);
     const nav = makeNav(rt, plan, geom);
-    const rec = { id: this.nextId++, rt, plan, geom, nav, to, router, note, time, valhalla, xs, ms: Math.round(performance.now() - t0) };
+    const rec = { id: this.nextId++, rt, plan, geom, nav, to, router, note, time, valhalla, views: new Map(), ms: Math.round(performance.now() - t0) };
     rec.json = this.serialize(rec);
     return rec;
+  }
+
+  /**
+   * The route for a display whose lane tiles are drawn at lane scale xs: the lane-level line at
+   * that scale, and smap, pairs of route distances (true-scale line, this line) at each leg's ends.
+   * Guidance states carry s on the true-scale line; displays map it through smap.
+   */
+  view(rec, xs = 1) {
+    if (!(xs > 1)) return rec.json;
+    let part = rec.views.get(xs);
+    if (!part) {
+      const geom = buildRouteGeometry(this.g, rec.rt, rec.plan, { xs });
+      const smap = [];
+      rec.geom.legRanges.forEach((r, i) => {
+        const v = geom.legRanges[i];
+        smap.push(r2(r.d0), r2(v.d0), r2(r.d1), r2(v.d1));
+      });
+      part = { xs, ll: geom.ll.map(r6), legRanges: legRangesJSON(geom), smap };
+      rec.views.set(xs, part);
+    }
+    return { ...rec.json, ...part }; // after rec.json: its destination may be set later
   }
 
   serialize(rec) {
     const { rt, plan, geom, valhalla: vr } = rec;
     return {
-      id: rec.id, router: rec.router, note: rec.note, ms: rec.ms, time: rec.time, length: rt.length, xs: rec.xs,
+      id: rec.id, router: rec.router, note: rec.note, ms: rec.ms, time: rec.time, length: rt.length, xs: 1,
       legs: rt.legs.map((l) => ({ e: l.e, s0: r2(l.s0), s1: r2(l.s1) })),
       ll: geom.ll.map(r6),
-      legRanges: geom.legRanges.map((r) => ({ d0: r2(r.d0), d1: r2(r.d1), cA: r2(r.cA), cB: r2(r.cB), speed: r.speed })),
+      legRanges: legRangesJSON(geom),
       plan: {
         maneuvers: plan.maneuvers, roads: plan.roads, laneChanges: plan.laneChanges,
         entries: plan.entries, exits: plan.exits, names: plan.names, laneCounts: plan.laneCounts, controls: plan.controls,
@@ -167,4 +192,8 @@ export class Planner {
       valhalla: vr ? { time: vr.time, length: vr.length, maneuvers: vr.maneuvers, matchedEdges: rt.matchedEdges } : null,
     };
   }
+}
+
+function legRangesJSON(geom) {
+  return geom.legRanges.map((r) => ({ d0: r2(r.d0), d1: r2(r.d1), cA: r2(r.cA), cB: r2(r.cB), speed: r.speed }));
 }

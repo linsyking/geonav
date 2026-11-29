@@ -155,6 +155,8 @@ function connectDisplay() {
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.type === 'hello') {
+      if (S.version && msg.version && msg.version !== S.version) return location.reload();
+      S.version = msg.version;
       if (msg.route && (!S.route || S.route.json.id !== msg.route.id)) showRoute(msg.route, { fit: !params.has('preset') });
       setSimRunning(!!msg.sim);
     } else if (msg.type === 'route') {
