@@ -1,0 +1,13 @@
+[Unit]
+Description=carplayd's location as NMEA, for geoclue
+
+[Socket]
+# here the socket's file is one Fedora's SELinux policy lets geoclue open
+# (init_var_run_t); selinux/carplay_nmea.te lets it connect
+ListenStream=/run/systemd/carplay-nmea.sock
+Accept=yes
+SocketGroup=geoclue
+SocketMode=0660
+
+[Install]
+WantedBy=sockets.target

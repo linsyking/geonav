@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2214%22 fill=%22%231a73e8%22/%3E%3Cpath d=%22M32 54V22M20 30l12-14 12 14%22 stroke=%22white%22 stroke-width=%227%22 fill=%22none%22 stroke-linecap=%22round%22/%3E%3C/svg%3E" />
+  <title>Lane-level navigation · Austin</title>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css" />
+  <link rel="stylesheet" href="css/app.css" />
+  <script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"></script>
+</head>
+<body>
+  <aside id="panel">
+    <header>
+      <h1>Lane-level navigation</h1>
+      <p class="sub">Austin, TX · OpenStreetMap + City of Austin lane data</p>
+    </header>
+
+    <section class="controls">
+      <p id="hint" class="hint">Loading…</p>
+      <label class="field">Router
+        <select id="router">
+          <option value="valhalla" selected>Valhalla</option>
+          <option value="builtin">Built-in A*</option>
+        </select>
+      </label>
+      <div id="presets" class="presets"></div>
+
+      <h3>Live navigation</h3>
+      <div class="simgrid">
+        <label class="field">GPS
+          <select id="sim-gps">
+            <option value="phone" selected>Phone ±3 m</option>
+            <option value="rtk">RTK ±0.1 m (lane detection)</option>
+          </select>
+        </label>
+        <label class="field">Driver
+          <select id="sim-driver">
+            <option value="ideal" selected>Follows advice</option>
+            <option value="late">Changes lanes late</option>
+          </select>
+        </label>
+        <label class="field">Speed
+          <select id="sim-speed">
+            <option value="1">1× real time</option>
+            <option value="3" selected>3×</option>
+            <option value="8">8×</option>
+          </select>
+        </label>
+        <label class="toggle"><input type="checkbox" id="sim-detour" /> Skip a turn (test rerouting)</label>
+      </div>
+      <div class="row">
+        <button id="btn-sim" class="primary" disabled>▶ Simulate car</button>
+        <button id="btn-clear">Clear</button>
+      </div>
+      <label class="toggle"><input type="checkbox" id="tog-follow" checked /> Follow the car</label>
+      <label class="toggle"><input type="checkbox" id="tog-coverage" /> Color roads by lane-data source</label>
+    </section>
+
+    <section id="summary"></section>
+    <section id="steps"></section>
+    <section id="roads"></section>
+    <section id="vroute"></section>
+
+    <footer>
+      <p id="data-info"></p>
+      <p>The server routes with Valhalla, plans a lane on every road, and turns the car's GPS
+        (carplayd's event stream or <code>ws://…/ws/car</code>; real cars send ~1 fix/s, the map animates
+        smoothly in between) into lane guidance. Lane arrows come from OSM
+        <code>turn:lanes</code> and the City of Austin pavement-marking inventory; where neither has data,
+        US default rules are used and labelled <em>inferred</em>. Demo only, don't use it for real driving.</p>
+    </footer>
+  </aside>
+
+  <main id="mapwrap">
+    <div id="map"></div>
+    <div id="banner" hidden></div>
+    <div id="hud" hidden></div>
+    <div id="legend" hidden>
+      <div><i style="background:#2f9e62"></i>OSM turn-lane arrows</div>
+      <div><i style="background:#3d7be0"></i>City of Austin arrows only</div>
+      <div><i style="background:#d9a23c"></i>lane count only</div>
+      <div><i style="background:#c4544d"></i>no lane tags (defaults)</div>
+    </div>
+  </main>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

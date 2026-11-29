@@ -1,0 +1,84 @@
+/* In-car layout: ~960x540 CSS px touch screen (Corolla 1280x720 at Phosh scale 1.25, minus the dock) */
+body.car { display: block; background: #0f141a; font-size: 16px; }
+body.car #map { position: absolute; inset: 0; }
+body.car #banner { top: 10px; left: 10px; min-width: 0; width: min(430px, calc(100% - 20px)); border-radius: 16px; }
+body.car .b-main { padding: 10px 14px 6px; gap: 12px; }
+body.car .b-dist { font-size: 30px; }
+body.car .b-instr { font-size: 17px; line-height: 1.2; }
+body.car .b-lanes .lane { padding: 5px 7px; }
+body.car .b-now { font-size: 13px; padding: 7px 14px; }
+
+.chip { position: absolute; top: 12px; right: 12px; z-index: 6; display: flex; align-items: center; gap: 8px;
+  background: rgba(17, 24, 32, 0.88); color: #e4e7eb; border-radius: 20px; padding: 7px 14px; font-size: 13px;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.25); }
+.chip i { width: 10px; height: 10px; border-radius: 50%; background: #9aa5b1; display: inline-block; }
+.chip.ok i { background: #3ccf6a; }
+.chip.wait i { background: #f0b429; }
+.chip.off i { background: #9aa5b1; }
+
+#bottombar { position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 6; display: flex; gap: 10px; align-items: center; }
+#bottombar button { font: inherit; border: none; cursor: pointer; }
+#bottombar .big { display: flex; align-items: center; gap: 10px; background: #1f2933; color: #fff; border-radius: 30px;
+  padding: 0 22px; height: 58px; font-size: 19px; font-weight: 600; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); }
+#bottombar .round, .srow .round { width: 58px; height: 58px; border-radius: 50%; background: #1f2933; color: #fff;
+  display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); font-size: 22px; }
+#bottombar .end { background: #d64545; color: #fff; border-radius: 30px; height: 58px; padding: 0 24px; font-size: 18px; font-weight: 700; }
+#eta { flex: 1; background: #1f2933; color: #fff; border-radius: 30px; height: 58px; display: flex; flex-direction: column;
+  justify-content: center; padding: 0 22px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); }
+#eta b { font-size: 21px; color: #3ccf6a; }
+#eta span { font-size: 14px; opacity: 0.85; }
+#bottombar #b-search[hidden], #eta[hidden], #bottombar [hidden] { display: none; }
+
+#sheet { position: absolute; z-index: 8; left: 10px; top: 10px; bottom: 10px; width: min(520px, calc(100% - 20px));
+  background: #111820; color: #e4e7eb; border-radius: 18px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  display: flex; flex-direction: column; overflow: hidden; }
+#sheet[hidden] { display: none; }
+.srow { display: flex; gap: 10px; padding: 12px; }
+.srow input { flex: 1; height: 56px; border-radius: 14px; border: 2px solid #3e4c59; background: #1f2933; color: #fff;
+  font-size: 20px; padding: 0 16px; outline: none; }
+.srow input:focus { border-color: #1a73e8; }
+.chips { display: flex; gap: 8px; padding: 0 12px 10px; flex-wrap: wrap; }
+.chips button { font: inherit; font-size: 15px; background: #1f2933; color: #e4e7eb; border: 1px solid #3e4c59; border-radius: 20px;
+  height: 40px; padding: 0 16px; cursor: pointer; }
+.chips button.on { background: #1a73e8; border-color: #1a73e8; color: #fff; }
+#results { list-style: none; margin: 0; padding: 0 6px 10px; overflow-y: auto; flex: 1; }
+#results li { display: flex; gap: 12px; align-items: center; padding: 12px 10px; border-radius: 12px; cursor: pointer; min-height: 56px; }
+#results li:active, #results li:hover { background: #1f2933; }
+#results .r-ico { width: 36px; height: 36px; border-radius: 50%; background: #2a3440; display: flex; align-items: center; justify-content: center; flex: none; font-size: 17px; }
+#results .r-main { flex: 1; min-width: 0; }
+#results .r-name { font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#results .r-detail { font-size: 13px; opacity: 0.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#results .r-dist { font-size: 14px; opacity: 0.8; white-space: nowrap; }
+#results .r-empty { opacity: 0.6; cursor: default; justify-content: center; }
+
+#preview { position: absolute; z-index: 7; left: 10px; bottom: 10px; width: min(430px, calc(100% - 20px)); background: #111820;
+  color: #fff; border-radius: 18px; padding: 16px 18px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); }
+#preview[hidden] { display: none; }
+.p-title { font-size: 21px; font-weight: 700; }
+.p-detail { font-size: 14px; opacity: 0.75; margin-top: 2px; }
+.p-stats { font-size: 17px; margin: 10px 0 14px; color: #3ccf6a; font-weight: 600; }
+.p-stats span { color: #e4e7eb; font-weight: 400; font-size: 14px; }
+.p-row { display: flex; gap: 10px; }
+.p-row button { flex: 1; height: 56px; border-radius: 16px; border: none; font: inherit; font-size: 18px; font-weight: 700; cursor: pointer; background: #2a3440; color: #fff; }
+.p-row .go { background: #1a73e8; }
+
+#toast { position: absolute; z-index: 9; left: 50%; transform: translateX(-50%); bottom: 82px; background: rgba(17, 24, 32, 0.95);
+  color: #fff; border-radius: 14px; padding: 10px 16px; font-size: 15px; max-width: 80%; text-align: center; }
+#toast[hidden] { display: none; }
+body.car .maplibregl-ctrl-bottom-right { bottom: 74px; }
+body.car .maplibregl-ctrl-attrib { font-size: 10px; }
+
+/* bigger lane icons in the banner */
+body.car .b-lanes .lane { padding: 7px 10px; }
+body.car .b-lanes .lanes { border-radius: 10px; }
+
+/* enlarged junction view (路口放大图) */
+#jview { position: absolute; z-index: 6; right: 10px; top: 58px; bottom: 80px; width: min(44%, 440px); border-radius: 16px;
+  overflow: hidden; background: #e9ecef; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); border: 3px solid #1f2933; }
+#jview[hidden] { display: none; }
+#jview .jv-map { position: absolute; inset: 0; }
+#jview .jv-title { position: absolute; left: 0; right: 0; top: 0; padding: 8px 12px 8px 30px; background: rgba(31, 41, 51, 0.92);
+  color: #fff; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#jview .jv-bar { position: absolute; left: 8px; top: 44px; bottom: 34px; width: 10px; border-radius: 5px; background: rgba(31, 41, 51, 0.35); overflow: hidden; }
+#jview .jv-bar i { position: absolute; left: 0; right: 0; bottom: 0; background: #2d7ff9; border-radius: 5px; transition: height 0.15s linear; }
+#jview .jv-dist { position: absolute; left: 0; bottom: 6px; padding: 2px 8px; font-size: 14px; font-weight: 700; color: #1f2933; }

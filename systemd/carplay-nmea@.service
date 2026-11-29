@@ -1,0 +1,13 @@
+[Unit]
+Description=carplayd's location as NMEA, for one geoclue connection
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/carplay-nmea
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+DynamicUser=yes
+# carplayd's events, on this laptop only
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost

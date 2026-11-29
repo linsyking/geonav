@@ -1,0 +1,20 @@
+{
+  "name": "austin-lane-nav-demo",
+  "private": true,
+  "type": "module",
+  "description": "Lane-level navigation for Austin: Valhalla routing + OSM/City of Austin lane data + live GPS guidance",
+  "scripts": {
+    "fetch-data": "bash tools/fetch_data.sh",
+    "build-data": ".venv/bin/python -I tools/build_graph.py --pbf data/raw/osm/Austin.osm.pbf --city-arrows data/raw/city/lane_use_arrows.geojson --city-signals data/raw/city/signals.geojson --city-signs data/raw/city/signs.geojson --out data/graph/austin.json",
+    "valhalla:build": "bash tools/setup_valhalla.sh",
+    "valhalla": "PATH=$PWD/.venv/bin:$PATH valhalla_service valhalla/valhalla.json 2",
+    "start": "node server/server.js",
+    "sim": "node tools/car_sim.js",
+    "test": "node tests/run_tests.js && node tests/places_tests.js && node tests/carbridge_test.js && node tests/pending_tests.js && node tests/nav_tests.js",
+    "build-places": ".venv/bin/python -I tools/build_places.py data/raw/osm/Austin.osm.pbf data/graph/places.json",
+    "fake-carplay": "node tools/fake_carplay_events.js"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
+  }
+}

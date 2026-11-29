@@ -1,0 +1,18 @@
+# environments and dependencies
+.venv/
+node_modules/
+__pycache__/
+*.pyc
+
+# downloaded and generated data (rebuild with npm run fetch-data / build-data / build-places / valhalla:build)
+map/data/raw/
+map/data/graph/
+map/valhalla/
+
+# build products, logs and captures
+*.pp
+*.mod
+*.log
+*.png
+!map/web/**/*.png
+.DS_Store

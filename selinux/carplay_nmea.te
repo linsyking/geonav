@@ -1,0 +1,11 @@
+module carplay_nmea 1.0;
+
+require {
+	type geoclue_t;
+	type unconfined_service_t;
+	class unix_stream_socket connectto;
+}
+
+# geoclue reads the car's location from carplay-nmea.socket, which systemd
+# labels with the domain of the service it starts for each connection
+allow geoclue_t unconfined_service_t:unix_stream_socket connectto;
